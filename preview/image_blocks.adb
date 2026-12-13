@@ -1,24 +1,35 @@
-with Ada.Streams.Stream_IO; use Ada.Streams;
+with GNAT.OS_Lib; use GNAT.OS_Lib;
 
 package body Image_Blocks is
-   F : Stream_IO.File_Type;
+   FD : File_Descriptor := Invalid_FD;
 
-   procedure Open (Path : String) is
+   procedure Open (Path : String; Writable : Boolean := False) is
    begin
-      Stream_IO.Open (F, Stream_IO.In_File, Path);
+      FD := (if Writable then Open_Read_Write (Path, Binary)
+             else Open_Read (Path, Binary));
+      if FD = Invalid_FD then
+         raise Program_Error with "cannot open " & Path;
+      end if;
    end Open;
 
    procedure Read_Blocks
      (LBA : Interfaces.Unsigned_32; Data : out Bytes.Byte_Array; Ok : out Boolean)
    is
-      Raw  : Stream_Element_Array (1 .. Stream_Element_Offset (Data'Length));
-      Last : Stream_Element_Offset;
+      N : Integer;
    begin
-      Stream_IO.Set_Index (F, Stream_IO.Positive_Count (Natural (LBA) * 512 + 1));
-      Stream_IO.Read (F, Raw, Last);
-      Ok := Last = Raw'Last;
-      for K in Data'Range loop
-         Data (K) := Bytes.Byte (Raw (Stream_Element_Offset (K - Data'First + 1)));
-      end loop;
+      Data := (others => 0);
+      Lseek (FD, Long_Integer (LBA) * 512, Seek_Set);
+      N := Read (FD, Data'Address, Data'Length);
+      Ok := N = Data'Length;
    end Read_Blocks;
+
+   procedure Write_Blocks
+     (LBA : Interfaces.Unsigned_32; Data : Bytes.Byte_Array; Ok : out Boolean)
+   is
+      N : Integer;
+   begin
+      Lseek (FD, Long_Integer (LBA) * 512, Seek_Set);
+      N := Write (FD, Data'Address, Data'Length);
+      Ok := N = Data'Length;
+   end Write_Blocks;
 end Image_Blocks;

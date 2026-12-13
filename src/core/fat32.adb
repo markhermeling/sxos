@@ -5,8 +5,6 @@ package body Fat32
 is
    use type Bytes.Byte;
 
-   End_Of_Chain : constant Unsigned_32 := 16#0FFF_FFF8#;
-
    function U16 (B : Sector; I : Natural) return Unsigned_32 is
      (Unsigned_32 (B (I)) or Shift_Left (Unsigned_32 (B (I + 1)), 8))
      with Pre => I < Block_Size - 1;
@@ -17,15 +15,11 @@ is
       or Shift_Left (Unsigned_32 (B (I + 3)), 24))
      with Pre => I < Block_Size - 3;
 
-   function Valid (V : Volume; C : Unsigned_32) return Boolean is
-     (C >= 2 and then Unsigned_64 (C) < Unsigned_64 (V.Clusters) + 2);
-
-   function Cluster_LBA (V : Volume; C : Unsigned_32) return Unsigned_32 is
-     (V.Data_Start + (C - 2) * V.Per_Cluster);
-
    function Root (V : Volume) return File is
      (First => V.Root_Cluster, Size => 0, Directory => True,
-      Cur_Index => 0, Cur => V.Root_Cluster);
+      Cur_Index => 0, Cur => V.Root_Cluster,
+      Entry_Cluster => 0, Entry_Slot => 0, Name_Cluster => 0, Name_Slot => 0,
+      Name_Slots => 1);
 
    -----------
    -- Mount --
@@ -46,6 +40,8 @@ is
    begin
       V := (Mounted => False, Fat_Start => 0, Fat_Size => 0, Data_Start => 0,
             Per_Cluster => 1, Clusters => 0, Root_Cluster => 2,
+            Fats => 0, FSInfo_LBA => 0, Free_Hint => 2,
+            Free_Count => 16#FFFF_FFFF#, Info_Loaded => False,
             Fat_Cache => (others => 0), Fat_Cache_LBA => Unsigned_32'Last,
             Buf => (others => 0));
 
@@ -116,6 +112,10 @@ is
          V.Data_Start   := Part + Unsigned_32 (Overhead);
          V.Clusters     := (Total - Unsigned_32 (Overhead)) / SPC;
          V.Root_Cluster := U32 (V.Buf, 44);
+         V.Fats         := N_Fats;
+         V.FSInfo_LBA   :=
+           (if U16 (V.Buf, 48) in 1 .. Reserved - 1 then Part + U16 (V.Buf, 48)
+            else 0);
          --  The FAT must be able to describe every cluster.
          if Unsigned_64 (V.Clusters + 2) * 4
               > Unsigned_64 (Fat_Sz) * Block_Size
@@ -159,7 +159,6 @@ is
       Ok := True;
    end Next_Cluster;
 
-   --  Move F's cursor to chain position Index (0 = First).
    procedure Seek
      (V : in out Volume; F : in out File; Index : Unsigned_32; Ok : out Boolean)
    is
@@ -294,6 +293,9 @@ is
       C    : Unsigned_32 := Dir.First;
       Next : Unsigned_32;
       Stop : Boolean;
+      --  Where the long name being assembled started.
+      Name_C    : Unsigned_32 := 0;
+      Name_S    : Unsigned_32 := 0;
 
       --  I is the offset of a 32-byte directory entry in V.Buf.
       function Checksum (I : Natural) return Bytes.Byte
@@ -392,6 +394,8 @@ is
                         if (V.Buf (I) and 16#40#) /= 0 and then Ord in 1 .. 20 then
                            Total := Ord; Expected := Ord; Sum := V.Buf (I + 13);
                            Units := (others => 0);
+                           Name_C := C;
+                           Name_S := B * (Block_Size / 32) + Unsigned_32 (Slot);
                         end if;
                         if Expected > 0 and then Ord = Expected
                           and then V.Buf (I + 13) = Sum
@@ -409,24 +413,32 @@ is
                      Total := 0; Expected := 0;       --  label, "." or ".."
                   else
                      Last := 0;
-                     if Total > 0 and then Expected = 0 and then Checksum (I) = Sum
-                     then
-                        Long_Name;
-                     end if;
-                     if Last = 0 then
-                        Short_Name (I);
-                     end if;
-                     Total := 0; Expected := 0;
                      declare
+                        Here  : constant Unsigned_32 :=
+                          B * (Block_Size / 32) + Unsigned_32 (Slot);
+                        Long  : constant Boolean :=
+                          Total > 0 and then Expected = 0 and then Checksum (I) = Sum;
                         First : constant Unsigned_32 :=
                           Shift_Left (U16 (V.Buf, I + 20), 16) or U16 (V.Buf, I + 26);
                      begin
+                        if Long then
+                           Long_Name;
+                        end if;
+                        if Last = 0 then
+                           Short_Name (I);
+                        end if;
                         Visit (Name (1 .. Last),
                                (First => First, Size => U32 (V.Buf, I + 28),
                                 Directory => (Attr and 16#10#) /= 0,
-                                Cur_Index => 0, Cur => First),
+                                Cur_Index => 0, Cur => First,
+                                Entry_Cluster => C, Entry_Slot => Here,
+                                Name_Cluster  => (if Long then Name_C else C),
+                                Name_Slot     => (if Long then Name_S else Here),
+                                Name_Slots    =>
+                                  (if Long then Unsigned_32 (Total) + 1 else 1)),
                                Stop);
                      end;
+                     Total := 0; Expected := 0;
                      if Stop then
                         return;
                      end if;

@@ -9,7 +9,8 @@ with Bytes;
 --  on the host.  Accepts an MBR partition of type 0x0B/0x0C, or a FAT32 boot
 --  sector at block 0 (a "superfloppy").  No FAT12/16, exFAT or GPT.
 --
---  Nothing is ever written.  Every loop over a cluster chain is bounded by the
+--  Nothing is written here; the child Fat32.Writing adds writes for a
+--  writable medium.  Every loop over a cluster chain is bounded by the
 --  volume's cluster count, so a corrupt (even cyclic) FAT terminates.
 generic
    --  Read Data'Length / Block_Size consecutive blocks starting at LBA.
@@ -87,6 +88,11 @@ private
       Per_Cluster   : Unsigned_32 range 1 .. 128 := 1;
       Clusters      : Unsigned_32 := 0;   --  data clusters (2 .. Clusters + 1)
       Root_Cluster  : Unsigned_32 := 2;
+      Fats          : Unsigned_32 range 0 .. 2 := 0;   --  FAT copies
+      FSInfo_LBA    : Unsigned_32 := 0;   --  0 = no FSInfo sector
+      Free_Hint     : Unsigned_32 := 2;   --  where to look for a free cluster
+      Free_Count    : Unsigned_32 := 16#FFFF_FFFF#;   --  FSInfo's, or unknown
+      Info_Loaded   : Boolean := False;   --  Free_Count read from FSInfo
       Fat_Cache     : Sector := (others => 0);
       Fat_Cache_LBA : Unsigned_32 := Unsigned_32'Last;
       Buf           : Sector := (others => 0);   --  partial-block reads
@@ -98,7 +104,33 @@ private
       Directory : Boolean := False;
       Cur_Index : Unsigned_32 := 0;       --  cursor: chain position ...
       Cur       : Unsigned_32 := 0;       --  ... and the cluster there
+      --  Where the directory entry is, for Fat32.Writing: the cluster and
+      --  32-byte slot (within the cluster) of the short entry, of the first
+      --  long-name slot, and how many slots the name takes in all.  The
+      --  root, which has no entry, has Entry_Cluster = 0.
+      Entry_Cluster : Unsigned_32 := 0;
+      Entry_Slot    : Unsigned_32 := 0;
+      Name_Cluster  : Unsigned_32 := 0;
+      Name_Slot     : Unsigned_32 := 0;
+      Name_Slots    : Unsigned_32 range 1 .. 21 := 1;
    end record;
+
+   End_Of_Chain : constant Unsigned_32 := 16#0FFF_FFF8#;
+
+   function Valid (V : Volume; C : Unsigned_32) return Boolean is
+     (C >= 2 and then Unsigned_64 (C) < Unsigned_64 (V.Clusters) + 2);
+
+   function Cluster_LBA (V : Volume; C : Unsigned_32) return Unsigned_32 is
+     (V.Data_Start + (C - 2) * V.Per_Cluster);
+
+   --  The FAT entry of cluster C, through the one-sector cache.
+   procedure Next_Cluster
+     (V : in out Volume; C : Unsigned_32; Next : out Unsigned_32;
+      Ok : out Boolean);
+
+   --  Move F's cursor to chain position Index (0 = First).
+   procedure Seek
+     (V : in out Volume; F : in out File; Index : Unsigned_32; Ok : out Boolean);
 
    function Size (F : File) return Unsigned_32 is (F.Size);
    function Is_Directory (F : File) return Boolean is (F.Directory);

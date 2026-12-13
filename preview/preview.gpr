@@ -12,7 +12,7 @@ project Preview is
                  "display_check.adb", "glyph_cache_check.adb", "font_loader_check.adb",
                  "hyphen_loader_check.adb", "archive_check.adb",
                  "archive_edges_check.adb", "book_source_check.adb",
-                 "reader_states_check.adb", "touch_check.adb", "gauge_check.adb", "flash_check.adb", "card_check.adb", "device_store_check.adb", "power_check.adb", "application_check.adb");
+                 "reader_states_check.adb", "touch_check.adb", "gauge_check.adb", "flash_check.adb", "card_check.adb", "device_store_check.adb", "power_check.adb", "application_check.adb", "write_check.adb");
 
    package Compiler is
       --  No -gnatW8: text is raw UTF-8 in String, one byte per Character.
